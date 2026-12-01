@@ -9,7 +9,7 @@ config ZMK_SPLIT_ESB
     select ESB_DYNAMIC_INTERRUPTS
     select DYNAMIC_INTERRUPTS
     select DYNAMIC_DIRECT_INTERRUPTS
-    select MPSL_DYNAMIC_INTERRUPTS if !BLE
+    select MPSL_DYNAMIC_INTERRUPTS
     select RING_BUFFER
     help
         Enables Enhanced ShockBurst protocol for ZMK split keyboards.

@@ -139,11 +139,10 @@ config ZMK_SPLIT_ESB_AUTO_HEAL_KEY_POS_MAX
 
 config ZMK_SPLIT_ESB_USE_TIMESLOT
     bool "Use MPSL timeslot to schedule radio"
-    depends on BLE
+    default y if BT
     select MPSL_ASSERT_HANDLER
     help
-        When enabled, ESB has interrupted radio access with MPSL
-        timeslots. BLE can run simultaneously.
+        When enabled, ESB has interrupted radio access with MPSL timeslots.
 
 config ZMK_SPLIT_ESB_TIMESLOT_REQUEST_TIMEOUT_US
     int "Timeout to grant the MPSL slot (default 1000 ms)"

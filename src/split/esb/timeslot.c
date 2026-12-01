@@ -67,10 +67,14 @@ static void schedule_request(enum mpsl_timeslot_call call) {
         m_sess_open = false;
     }
     enum mpsl_timeslot_call api_call = call;
-    err = k_msgq_put(&mpsl_api_msgq, &api_call, K_MSEC(1));
+    err = k_msgq_put(&mpsl_api_msgq, &api_call, K_NO_WAIT);
     if (err) {
-        LOG_ERR("Message sent error: %d", err);
-        // k_oops();
+        // failover with 1ms latency
+        err = k_msgq_put(&mpsl_api_msgq, &api_call, K_MSEC(1));
+        if (err) {
+            LOG_ERR("Message sent error: %d", err);
+            // k_oops();
+        }
     }
 }
 
