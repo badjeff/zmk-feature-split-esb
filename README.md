@@ -11,15 +11,22 @@ This module uses [nRF Connect SDK (NCS)](https://docs.nordicsemi.com/bundle/ncs-
 
 This module also uses [Multi-Protocol Service Layer (MPSL)](https://docs.nordicsemi.com/bundle/ncs-latest/page/nrf/protocols/multiprotocol/index.html) library which provides services for multiprotocol applications that allows the nRF5 radio driver to negotiate for transmission timeslots. 
 
-> UPDATE FOR ZMK 0.4: I'm too stupid to make BLE security libraries in NCS 3.1 be compiled on Zephye 4.1.
+> [!NOTE]
+> Update: BLE + ESB coexistence now works on ZMK 0.4 / Zephyr 4.1 using Nordic's
+> SoftDevice Controller (`CONFIG_BT_LL_SOFTDEVICE=y`) with MPSL timeslots. The
+> `CONFIG_ZMK_0_4_FIXES` shim (default `y`) adapts the NCS 3.1 SDC HCI driver to
+> ZMK's net_buf type convention, and `CONFIG_NRF_SECURITY=y` needs the NCS
+> `oberon-psa-crypto` and `mbedtls` modules (see the manifest below). Timeslot
+> `Extend failed` / `TS start` churn is normal arbitration with BLE activity.
 
-~~As result, ZMK central allows to pair BLE host as conventional HID input device (keyboard & mouse) and act as an ESB transceiver simultaneously.~~
+As result, ZMK central allows to pair BLE host as conventional HID input device (keyboard & mouse) and act as an ESB transceiver simultaneously.
 
 And all ZMK peripherals talk to ZMK central over ESB only with reduced packet overhead.
 
-~~However, the MCU embedded radio controller in nRF52840 (which i used to develop on) doesn't have enough resource to establish ESB connection and perform BLE advertising & scanning between central and peripheral at the same time.~~
+However, the MCU embedded radio controller in nRF52840 (which i used to develop on) doesn't have enough resource to establish ESB connection and perform BLE advertising & scanning between central and peripheral at the same time.
 
-~~In short, central doesn't have timeslots to scan peripherals, and peripheral doesn't have timeslots to advertising itself to central. But, central has configed as ESB Primarily Receiver (PRX) and it has free timeslots to advertise itself to HID host.~~
+In short, central doesn't have timeslots to scan peripherals, and peripheral doesn't have timeslots to advertising itself to central. But, central has configed as ESB Primarily Receiver (PRX) and it has free timeslots to advertise itself to HID host.
+
 
 ### TL;DR;
 This module has ~~two~~one topologies.
@@ -61,16 +68,29 @@ Include this project on your ZMK's west manifest in `config/west.yml`:
 +      revision: v3.1-branch
 +      repo-path: sdk-nrfxlib
 +      path: nrfxlib
++    - name: oberon-psa-crypto
++      remote: nrfconnect
++      revision: ncs-v3.1.1
++      repo-path: sdk-oberon-psa-crypto
++      path: modules/crypto/oberon-psa-crypto
++    # overrides Zephyr's mbedtls project (same path) for NCS nrf_security
++    - name: mbedtls
++      remote: nrfconnect
++      revision: ncs-v3.1.1
++      repo-path: sdk-mbedtls
++      path: modules/crypto/mbedtls
   [...]
 ```
 
 > [!NOTE]
-> Since ZMK 0.4 uses Zephyr 4.1, a patched version of NCS with couple default values is needed to pass CMake config validation. You could see what were patched in my NCS fork from [here](https://github.com/badjeff/sdk-nrf/commits/v3.1-branch%2Bzmk-fixes/).
+> Since ZMK 0.4 uses Zephyr 4.1, a patched version of NCS with a couple of default values is needed to pass CMake config validation, plus the `ZMK_0_4_FIXES` compatibility shim (default `y`) for the SDC HCI driver. You can see what was patched in the NCS fork [here](https://github.com/badjeff/sdk-nrf/commits/v3.1-branch%2Bzmk-fixes/). `sdk-oberon-psa-crypto` and `sdk-mbedtls` at `ncs-v3.1.1` are required when `CONFIG_NRF_SECURITY=y` / `CONFIG_MBEDTLS_LIBRARY_NRF_SECURITY=y`.
+> Zephyr's own manifest declares `mbedtls` at `modules/crypto/mbedtls`; the top-level manifest entry above overrides it, so `west update mbedtls` fetches the NCS revision instead. A plain `west update` alone is not enough unless this override is present in the manifest used by your CI/GHA build.
 
 Update `{shield}.conf` to enable ESB Split Transport.
 ```conf
 # disable BLE on peripheral
-# (DEPRECATED) NOTE: keep default (=y) if want to pairing BLE host on split central, or wireless dongle
+# NOTE: keep default (=y) if pairing a BLE host (HID dongle / wireless split central).
+# Set =n for ESB-only peripherals/central.
 CONFIG_ZMK_BLE=n
 
 # disable default split transport on central and peripheral
@@ -116,7 +136,16 @@ CONFIG_ZMK_SPLIT_ESB_PROTO_TX_RETRANSMIT_COUNT=3
 # The number of Multi-Protocol Service Layer (MPSL) timeslot sessions
 # set 1, if CONFIG_ZMK_BLE is disabled on central or peripherals
 # set 2, if CONFIG_ZMK_BLE is enabled on central, which needs BLE and ESB simultaneously
-CONFIG_MPSL_TIMESLOT_SESSION_COUNT=1
+# (** Uncomment below for CONFIG_ZMK_BLE=y **)
+# CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2
+
+# BLE + ESB needs Nordic's SoftDevice Controller (Zephyr SW LL cannot share
+# the radio with ESB timeslots).
+# (** Uncomment below for CONFIG_ZMK_BLE=y **)
+# CONFIG_BT_LL_SW_SPLIT=n
+# CONFIG_BT_LL_SOFTDEVICE=y
+# CONFIG_NRF_SECURITY=y
+# CONFIG_MBEDTLS_LIBRARY_NRF_SECURITY=y
 
 # Number of message queue size to buffer ESB payload for TX in between multi-protocol service 
 # timeslots (CONFIG_MPSL_TIMESLOT_SESSION_COUNT)
@@ -184,9 +213,7 @@ CONFIG_ZMK_SPLIT_ESB_MSGQ_FULL_TIMEOUT_MS=3000
 CONFIG_ZMK_SPLIT_ESB_AUTO_HEAL_KEY_POS_MAX=42
 
 # Use MPSL timeslot to schedule radio
-# Default depends on COFNIG_BLE (Auto opt-in if BLE is enabled)
-# NOTE: In fact, this module cannot be compile with BLE,
-#       But it allows to opt-in to use Radio IRQ via MPSL with this config
+# Default y if BT (auto opt-in whenever Bluetooth is enabled)
 # CONFIG_ZMK_SPLIT_ESB_USE_TIMESLOT=n
 
 # another IMPORTANT config for ESB
@@ -245,22 +272,40 @@ And, add ESB arbitrary address to `{shield}.overlay` of your central and periphe
 };
 ```
 
+When BLE is enabled as well, select Nordic's SoftDevice Controller for the chosen
+`zephyr,bt-hci` node (ESB-only, including MPSL timeslots, does not need this):
+
+```dts
+&bt_hci_controller {
+	compatible = "nordic,bt-hci-sdc";
+	status = "okay";
+};
+```
+
 
 ## Local Development Setup
 
-Following steps will guide to setup a structure with symbolic linked dictionaries like one below.
+Following steps will guide to setup a structure with symbolic linked directories like one below.
+This matches the module layout used by ZMK's GitHub Actions build container.
 ```
 +- ${MY_ZMK_DEV_DIR}
    +- zmk
       +- nrf     -> ../zmk-feature-split-esb/nrf
       +- nrfxlib -> ../zmk-feature-split-esb/nrfxlib
+      +- modules/crypto
+         +- oberon-psa-crypto -> ../../../zmk-feature-split-esb/modules/crypto/oberon-psa-crypto
+         +- mbedtls          -> ../../../zmk-feature-split-esb/modules/crypto/mbedtls
    +- zmk-config
    +- zmk-feature-split-esb
       +- nrf
       +- nrfxlib
+      +- modules/crypto
+         +- oberon-psa-crypto
+         +- mbedtls
 ```
 
-Clone this module repo and pull nRF Connect SDK repos via west.
+Clone this module repo and pull the NCS repos (including NCS mbedtls and Oberon PSA crypto,
+needed by `CONFIG_NRF_SECURITY=y`) via west.
 ```shell
 cd ${MY_ZMK_DEV_DIR}
 git clone https://github.com/badjeff/zmk-feature-split-esb.git
@@ -268,9 +313,11 @@ cd zmk-feature-split-esb
 west init -l config/
 west update nrf
 west update nrfxlib
+west update oberon-psa-crypto
+west update mbedtls
 ```
 
-Clone main ZMK repo.
+Clone main ZMK repo and link everything into the paths west would use.
 ```shell
 cd ${MY_ZMK_DEV_DIR}
 git clone https://github.com/zmkfirmware/zmk.git
@@ -279,17 +326,29 @@ export NRF_MODULE_DIRS="../zmk-feature-split-esb/nrf"
 export NRFXLIB_MODULE_DIRS="../zmk-feature-split-esb/nrfxlib"
 ln -s "${NRF_MODULE_DIRS}" nrf
 ln -s "${NRFXLIB_MODULE_DIRS}" nrfxlib
+mkdir -p modules/crypto
+ln -s "../../../zmk-feature-split-esb/modules/crypto/oberon-psa-crypto" \
+      modules/crypto/oberon-psa-crypto
+
+# `west update` may have put upstream Zephyr mbedtls at modules/crypto/mbedtls.
+# Rename that real directory to mbedtls.zephyr.bak before linking the NCS one.
+[ -d modules/crypto/mbedtls ] && [ ! -h modules/crypto/mbedtls ] && \
+  mv modules/crypto/mbedtls modules/crypto/mbedtls.zephyr.bak
+ln -s "../../../zmk-feature-split-esb/modules/crypto/mbedtls" \
+      modules/crypto/mbedtls
 ```
+
+`mbedtls.zephyr.bak` is just the stashed upstream Zephyr mbedtls tree; the build uses the
+NCS mbedtls symlinked above. Restore it by renaming it back when you no longer need NCS mbedtls.
 
 Build with *ZMK_EXTRA_MODULES*
 ```shell
-cd ${MY_ZMK_DEV_DIR}
-cd zmk
-# you'd like to put following lines in an executable
+cd ${MY_ZMK_DEV_DIR}/zmk
 export NRF_MODULE_DIRS="../zmk-feature-split-esb/nrf"
 export NRFXLIB_MODULE_DIRS="../zmk-feature-split-esb/nrfxlib"
 export ZMK_ESB_MODULE_DIRS="../zmk-feature-split-esb"
-export ZMK_MODULE_DIRS="${ZMK_ESB_MODULE_DIRS};${NRF_MODULE_DIRS};${NRFXLIB_MODULE_DIRS}"
+export OBERON_MODULE_DIRS="$(pwd)/modules/crypto/oberon-psa-crypto"
+export ZMK_MODULE_DIRS="${ZMK_ESB_MODULE_DIRS};${NRF_MODULE_DIRS};${NRFXLIB_MODULE_DIRS};${OBERON_MODULE_DIRS}"
 export SHIELD="corne_left"
 export BOARD="nice_nano@2.0.0"
 export ZMK_CONFIG_DIR="../zmk-config"
@@ -297,6 +356,11 @@ west build -d "build/${SHIELD}" -b "${BOARD}" -S zmk-usb-logging -- \
   -DZMK_EXTRA_MODULES="${ZMK_MODULE_DIRS}" \
   -DSHIELD="${SHIELD}" -DZMK_CONFIG="${ZMK_CONFIG_DIR}"
 ```
+
+> [!NOTE]
+> Do **not** add `modules/crypto/mbedtls` to `ZMK_MODULE_DIRS` / `ZMK_EXTRA_MODULES`.
+> Zephyr already discovers it at its standard `modules/crypto/mbedtls` path via the
+> symlink above; listing it again registers the module twice.
 
 
 ## License

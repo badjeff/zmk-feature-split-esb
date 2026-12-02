@@ -1,6 +1,7 @@
 /.west
 /nrf
 /nrfxlib
+/modules
 
 # macOS
 *.DS_Store

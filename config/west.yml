@@ -29,5 +29,15 @@ manifest:
       revision: v3.1-branch
       repo-path: sdk-nrfxlib
       path: nrfxlib
+    - name: oberon-psa-crypto
+      remote: nrfconnect
+      revision: ncs-v3.1.1
+      repo-path: sdk-oberon-psa-crypto
+      path: modules/crypto/oberon-psa-crypto
+    - name: mbedtls
+      remote: nrfconnect
+      revision: ncs-v3.1.1
+      repo-path: sdk-mbedtls
+      path: modules/crypto/mbedtls
   self:
     path: config
